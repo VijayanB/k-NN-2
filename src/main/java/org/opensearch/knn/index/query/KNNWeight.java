@@ -129,17 +129,18 @@ public abstract class KNNWeight extends Weight {
     public Explanation explain(LeafReaderContext context, int doc, float score) {
         knnQuery.setExplain(true);
         try {
-            final Scorer knnScorer = getOrCreateKnnScorer(context);
+            final KNNScorer knnScorer = getOrCreateKnnScorer(context);
             // calculate score only when its 0 as for disk-based search,
             // score will be passed from the caller and there is no need to re-compute the score
             if (score == 0) {
-                // explain() can be called for a document this query does not match, for instance when the knn clause is
-                // one of several should clauses. Reporting a match for such a document breaks the contract that
-                // Weight.explain() and the scorer of the same Weight have to agree on which documents match.
-                if (knnScorer.iterator().advance(doc) != doc) {
+                // explain() is called once per hit, in score order, for documents this query may not match at all
+                // (for instance when the knn clause is one of several should clauses). Look the document up rather
+                // than advancing the cached scorer: its iterator only moves forward.
+                final int index = knnScorer.indexOf(doc);
+                if (index < 0) {
                     return Explanation.noMatch("the document is not a nearest neighbor result for the field [" + knnQuery.getField() + "]");
                 }
-                score = knnScorer.score();
+                score = knnScorer.scoreAt(index);
             }
         } catch (IOException e) {
             throw new RuntimeException(String.format("Error while explaining KNN score for doc [%d], score [%f]", doc, score), e);
@@ -266,9 +267,9 @@ public abstract class KNNWeight extends Weight {
         return sb.toString();
     }
 
-    private Scorer getOrCreateKnnScorer(LeafReaderContext context) throws IOException {
+    private KNNScorer getOrCreateKnnScorer(LeafReaderContext context) throws IOException {
         // First try to get the cached scorer
-        Scorer scorer = knnExplanation.getKnnScorer(context);
+        KNNScorer scorer = (KNNScorer) knnExplanation.getKnnScorer(context);
 
         // If no cached scorer exists, create and cache a new one
         if (scorer == null) {

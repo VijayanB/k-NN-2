@@ -42,6 +42,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.apache.lucene.search.DocIdSetIterator.NO_MORE_DOCS;
 import static org.mockito.ArgumentMatchers.any;
@@ -423,6 +424,63 @@ public class ExplainTests extends KNNWeightTestCase {
         assertNotNull(explanation);
         assertFalse(explanation.isMatch());
         assertTrue(explanation.getDescription().contains(FIELD_NAME));
+    }
+
+    @SneakyThrows
+    public void testExplain_whenHitsExplainedInScoreOrder_thenEveryHitMatches() {
+        // Given
+        final KNNWeight knnWeight = knnWeightWithFilteredResults();
+        // The fetch phase explains hits in score order, which is not document order: 100 (0.8), 50 (0.52), 101 (0.05)
+        final List<Integer> docsInScoreOrder = FILTERED_DOC_ID_TO_SCORES.entrySet()
+            .stream()
+            .sorted(Map.Entry.<Integer, Float>comparingByValue().reversed())
+            .map(Map.Entry::getKey)
+            .collect(Collectors.toList());
+
+        for (int doc : docsInScoreOrder) {
+            // When
+            final Explanation explanation = knnWeight.explain(leafReaderContext, doc);
+
+            // Then
+            assertTrue("doc " + doc + " is a nearest neighbor: " + explanation, explanation.isMatch());
+            assertEquals(SpaceType.L2.scoreTranslation(FILTERED_DOC_ID_TO_SCORES.get(doc)), explanation.getValue().floatValue(), 0.01f);
+        }
+    }
+
+    @SneakyThrows
+    public void testExplain_whenNonMatchExplainedBeforeMatch_thenMatchStillMatches() {
+        // Given
+        final KNNWeight knnWeight = knnWeightWithFilteredResults();
+        final int firstHit = Collections.min(FILTERED_DOC_ID_TO_SCORES.keySet());
+
+        // When
+        final Explanation nonMatch = knnWeight.explain(leafReaderContext, firstHit - 1);
+        final Explanation match = knnWeight.explain(leafReaderContext, firstHit);
+
+        // Then
+        assertFalse(nonMatch.isMatch());
+        assertTrue("doc " + firstHit + " is a nearest neighbor: " + match, match.isMatch());
+        assertEquals(SpaceType.L2.scoreTranslation(FILTERED_DOC_ID_TO_SCORES.get(firstHit)), match.getValue().floatValue(), 0.01f);
+    }
+
+    private KNNWeight knnWeightWithFilteredResults() throws IOException {
+        final int k = 3;
+        jniServiceMockedStatic.when(
+            () -> JNIService.queryIndex(anyLong(), eq(QUERY_VECTOR), eq(k), eq(HNSW_METHOD_PARAMETERS), any(), eq(null), anyInt(), any())
+        ).thenReturn(getFilteredKNNQueryResults());
+        final int[] filterDocIds = new int[] { 0, 1, 2, 3, 4, 5 };
+        setupTest(filterDocIds, ImmutableMap.of(KNN_ENGINE, KNNEngine.FAISS.getName(), SPACE_TYPE, SpaceType.L2.getValue()));
+        final KNNQuery query = KNNQuery.builder()
+            .field(FIELD_NAME)
+            .queryVector(QUERY_VECTOR)
+            .k(k)
+            .indexName(INDEX_NAME)
+            .filterQuery(FILTER_QUERY)
+            .methodParameters(HNSW_METHOD_PARAMETERS)
+            .vectorDataType(VectorDataType.FLOAT)
+            .explain(true)
+            .build();
+        return new DefaultKNNWeight(query, 1f, filterQueryWeight);
     }
 
     @SneakyThrows

@@ -62,6 +62,22 @@ public class TopDocsDISI extends DocIdSetIterator {
         return sortedDocIds.length;
     }
 
+    /**
+     * Returns the position of {@code doc} among the collected documents, or -1 if it was not collected.
+     * Unlike {@link #advance(int)} this does not move the iterator.
+     */
+    public int indexOf(int doc) {
+        final int index = Arrays.binarySearch(sortedDocIds, doc);
+        return index < 0 ? -1 : index;
+    }
+
+    /**
+     * Returns the score stored at {@code index}, as returned by {@link #indexOf(int)}.
+     */
+    public float scoreAt(int index) {
+        return scores[index];
+    }
+
     public float score() {
         if (idx == -1) {
             return idx;

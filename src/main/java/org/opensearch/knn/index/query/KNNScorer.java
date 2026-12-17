@@ -52,6 +52,21 @@ public class KNNScorer extends Scorer {
     }
 
     /**
+     * Returns the position of {@code doc} among the collected documents, or -1 if this scorer does not match it.
+     * Does not move the iterator, so it can be called for any document in any order.
+     */
+    public int indexOf(int doc) {
+        return docIdsIter.indexOf(doc);
+    }
+
+    /**
+     * Returns the boosted score of the document at {@code index}, as returned by {@link #indexOf(int)}.
+     */
+    public float scoreAt(int index) {
+        return docIdsIter.scoreAt(index) * boost;
+    }
+
+    /**
      * Returns the Empty Scorer implementation. We use this scorer to short circuit the actual search when it is not
      * required.
      * @return {@link KNNScorer}
