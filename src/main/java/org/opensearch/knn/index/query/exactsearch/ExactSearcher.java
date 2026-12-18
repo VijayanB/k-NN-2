@@ -13,7 +13,6 @@ import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.LeafReader;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.QueryTimeout;
-import org.apache.lucene.index.SegmentReader;
 import org.apache.lucene.index.VectorSimilarityFunction;
 import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.HitQueue;
@@ -102,14 +101,12 @@ public class ExactSearcher {
         if (fieldInfo == null) {
             return TopDocsCollector.EMPTY_TOPDOCS;
         }
-        final LeafReader reader = readerForVectorValues(leafReader);
-
-        final VectorScorer vectorScorer = createVectorScorer(reader, fieldInfo, leafReaderContext, context);
+        final VectorScorer vectorScorer = createVectorScorer(leafReader, fieldInfo, leafReaderContext, context);
         if (vectorScorer == null) {
             log.debug(
                 "[KNN] VectorScorer creation failed for field [{}] in segment [{}]",
                 context.getField(),
-                LeafReaderUtil.leafReaderName(reader)
+                LeafReaderUtil.leafReaderName(leafReader)
             );
             return TopDocsCollector.EMPTY_TOPDOCS;
         }
@@ -123,16 +120,6 @@ public class ExactSearcher {
             return doRadialSearch(fieldInfo, context, vectorScorer, matchedDocs);
         }
         return exactNearestNeighborSearch(context, vectorScorer, matchedDocs);
-    }
-
-    /**
-     * Returns the reader to read vector values from. A segment backed leaf resolves to its segment reader,
-     * which is what this path used before, so normal search is unaffected. A leaf with no segment, such as
-     * the {@code MemoryIndex} percolation builds, is used as is.
-     */
-    private static LeafReader readerForVectorValues(final LeafReader leafReader) {
-        final SegmentReader segmentReader = LeafReaderUtil.tryGetSegmentReader(leafReader);
-        return segmentReader == null ? leafReader : segmentReader;
     }
 
     /**
@@ -167,11 +154,9 @@ public class ExactSearcher {
         if (fieldInfo == null) {
             return null;
         }
-        final LeafReader reader = readerForVectorValues(leafReader);
-
-        final VectorScorer vectorScorer = createVectorScorer(reader, fieldInfo, leafReaderContext, context);
+        final VectorScorer vectorScorer = createVectorScorer(leafReader, fieldInfo, leafReaderContext, context);
         if (vectorScorer == null) {
-            log.error("VectorScorer is null for field [{}] in segment [{}]", context.getField(), LeafReaderUtil.leafReaderName(reader));
+            log.error("VectorScorer is null for field [{}] in segment [{}]", context.getField(), LeafReaderUtil.leafReaderName(leafReader));
             throw new IllegalStateException("VectorScorer is null for exact searcher");
         }
 

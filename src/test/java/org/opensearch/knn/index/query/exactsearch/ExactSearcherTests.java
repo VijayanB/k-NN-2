@@ -158,6 +158,57 @@ public class ExactSearcherTests extends KNNTestCase {
         }
     }
 
+    /**
+     * OpenSearch hands the query an {@code ExitableLeafReader} wrapping the segment reader, and only the wrapper
+     * returns vector values that check the query timeout and cancellation. Exact search has to read the vectors
+     * through the reader it was given, not through the unwrapped segment reader.
+     */
+    @SneakyThrows
+    public void testExactSearch_whenLeafReaderIsWrapped_thenReadsVectorValuesThroughWrapper() {
+        final float[] queryVector = new float[] { 0.1f, 2.0f, 3.0f };
+        final float[] vector = new float[] { 0.3f, 4.0f, 1.0f };
+        final SpaceType spaceType = SpaceType.L2;
+
+        final SegmentReader segmentReader = mock(SegmentReader.class);
+        final FieldInfos fieldInfos = mock(FieldInfos.class);
+        final FieldInfo fieldInfo = mock(FieldInfo.class);
+        when(fieldInfo.getAttribute(SPACE_TYPE)).thenReturn(spaceType.getValue());
+        when(segmentReader.getFieldInfos()).thenReturn(fieldInfos);
+        when(fieldInfos.fieldInfo(FIELD_NAME)).thenReturn(fieldInfo);
+        final LeafReader wrappedReader = new FilterLeafReader(segmentReader) {
+            @Override
+            public CacheHelper getCoreCacheHelper() {
+                return null;
+            }
+
+            @Override
+            public CacheHelper getReaderCacheHelper() {
+                return null;
+            }
+        };
+        final LeafReaderContext leafReaderContext = mock(LeafReaderContext.class);
+        when(leafReaderContext.reader()).thenReturn(wrappedReader);
+
+        final ExactSearcher.ExactSearcherContext context = ExactSearcher.ExactSearcherContext.builder()
+            .field(FIELD_NAME)
+            .floatQueryVector(queryVector)
+            .matchedDocsIterator(DocIdSetIterator.all(10))
+            .build();
+
+        try (MockedStatic<KNNVectorValuesFactory> vectorValuesFactoryMockedStatic = Mockito.mockStatic(KNNVectorValuesFactory.class)) {
+            vectorValuesFactoryMockedStatic.when(() -> KNNVectorValuesFactory.getVectorValues(fieldInfo, wrappedReader))
+                .thenReturn(TestVectorValues.createKNNFloatVectorValues(List.of(vector)));
+            vectorValuesFactoryMockedStatic.when(() -> KNNVectorValuesFactory.getVectorValues(fieldInfo, segmentReader))
+                .thenThrow(new AssertionError("vector values must be read through the wrapped leaf reader"));
+
+            final TopDocs docs = new ExactSearcher(null).searchLeaf(leafReaderContext, context);
+
+            assertEquals(1, docs.scoreDocs.length);
+            assertEquals(spaceType.getKnnVectorSimilarityFunction().compare(queryVector, vector), docs.scoreDocs[0].score, 1e-6f);
+            vectorValuesFactoryMockedStatic.verify(() -> KNNVectorValuesFactory.getVectorValues(fieldInfo, wrappedReader));
+        }
+    }
+
     @SneakyThrows
     public void testExactSearch_whenMemoryOptimizedFirstPass_thenScoresNativeIndexVectors() {
         // The native index holds a different vector than the flat vectors, so the score shows which one was scored.
